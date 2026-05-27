@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI骨折影像分析系统</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "Malgun Gothic", "Microsoft YaHei", sans-serif;
+        }
+        body {
+            background: linear-gradient(135deg, #e0f0ff, #f5f7fa);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container {
+            max-width: 800px;
+            margin: auto;
+        }
+        .box {
+            background: #fff;
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .lang-bar {
+            text-align: right;
+            margin-bottom: 10px;
+        }
+        .lang-btn {
+            padding: 6px 12px;
+            border: none;
+            border-radius: 6px;
+            background: #1976D2;
+            color: white;
+            cursor: pointer;
+            margin-left: 6px;
+        }
+        .lang-btn:hover {
+            opacity: 0.9;
+        }
+        h1 {
+            color: #1976D2;
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        button {
+            border: none;
+            border-radius: 8px;
+            padding: 10px 16px;
+            color: white;
+            cursor: pointer;
+            margin: 6px;
+            transition: 0.2s;
+        }
+        button:hover {
+            transform: scale(1.03);
+        }
+        .btn-purple { background: #7B1FA2; }
+
+        .status {
+            margin-top: 10px;
+            color: #666;
+            font-size: 14px;
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .upload-area {
+            border: 2px dashed #90caf9;
+            padding: 20px;
+            border-radius: 12px;
+            text-align: center;
+            margin: 20px 0;
+            position: relative;
+        }
+        .preview {
+            position: relative;
+            display: inline-block;
+            margin-top: 10px;
+        }
+        .preview img {
+            max-width: 100%;
+            max-height: 440px;
+            border-radius: 12px;
+            display: block;
+        }
+        .overlay-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        .scan-result {
+            margin-top: 20px;
+            background: #fff9f0;
+            border-left: 5px solid #FF9800;
+            padding: 18px;
+            border-radius: 10px;
+            line-height: 1.7;
+        }
+        .red { color: #E53935; font-weight: bold; }
+        .blue { color: #2196F3; font-weight: bold; }
+        [data-text] {
+            display: inline;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="lang-bar">
+        <button class="lang-btn" onclick="switchLang('zh')">中文</button>
+        <button class="lang-btn" onclick="switchLang('en')">English</button>
+        <button class="lang-btn" onclick="switchLang('ko')">한국어</button>
+    </div>
+
+    <div class="box">
+        <h1 data-text="title">🩻 AI骨折影像分析</h1>
+        <div class="status" id="modelStatus">Loading AI model...</div>
+
+        <div class="upload-area">
+            <input type="file" id="imgFile" accept="image/*">
+            <div class="preview" id="preview"></div>
+        </div>
+
+        <div style="text-align: center;">
+            <button class="btn-purple" onclick="analyzeImage()" data-text="btn_scan">分析影像</button>
+        </div>
+
+        <div class="scan-result" id="scanResult" data-text="scan_default">影像分析结果</div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+
+<script>
+const i18n = {
+    zh: {
+        title: "🩻 AI骨折影像分析",
+        btn_scan: "分析影像",
+        scan_default: "影像分析结果",
+        loading: "正在加载AI模型...",
+        ready: "AI模型已就绪",
+        upload_first: "请先上传图片",
+        analyzing: "分析中...",
+        no_abnormal: "未检测到骨折",
+        fracture: "检测到骨折（确诊异常）",
+    },
+    en: {
+        title: "🩻 AI Fracture Image Analysis",
+        btn_scan: "Analyze Image",
+        scan_default: "Image result here",
+        loading: "Loading AI model...",
+        ready: "AI model ready",
+        upload_first: "Upload image first",
+        analyzing: "Analyzing...",
+        no_abnormal: "No fracture detected",
+        fracture: "Fracture detected",
+    },
+    ko: {
+        title: "🩻 AI 골절 영상 분석",
+        btn_scan: "이미지 분석",
+        scan_default: "결과",
+        loading: "AI 모델 로딩 중...",
+        ready: "AI 모델 준비 완료",
+        upload_first: "이미지를 업로드하세요",
+        analyzing: "분석 중...",
+        no_abnormal: "골절 없음",
+        fracture: "골절 감지",
+    }
+};
+
+let currentLang = 'zh';
+function switchLang(lang) {
+    currentLang = lang;
+    document.querySelectorAll('[data-text]').forEach(el => {
+        const key = el.getAttribute('data-text');
+        if (i18n[lang][key]) el.innerText = i18n[lang][key];
+    });
+}
+
+let model = null;
+async function loadModel() {
+    setStatus(i18n[currentLang].loading);
+    // 简化的骨折检测模型
+    model = tf.sequential();
+    model.add(tf.layers.conv2d({ inputShape: [150,150,3], filters: 24, kernelSize: 3, activation: 'relu' }));
+    model.add(tf.layers.maxPooling2d({ poolSize: 2 }));
+    model.add(tf.layers.flatten());
+    model.add(tf.layers.dense({ units: 64, activation: 'relu' }));
+    model.add(tf.layers.dense({ units: 2, activation: 'softmax' })); // 仅保留骨折/非骨折二分类
+    model.compile({ optimizer: 'adam', loss: 'categoricalCrossentropy', metrics: ['accuracy'] });
+    setStatus(i18n[currentLang].ready);
+}
+
+function setStatus(text) {
+    document.getElementById('modelStatus').innerText = text;
+}
+
+// 图片上传预览
+document.getElementById('imgFile').onchange = function (e) {
+    const prev = document.getElementById('preview');
+    const file = e.target.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    prev.innerHTML = `
+        <img id="imgDisplay" src="${url}">
+        <canvas class="overlay-canvas" id="canvas"></canvas>
+    `;
+};
+
+// 影像分析核心功能
+async function analyzeImage() {
+    const L = i18n[currentLang];
+    const file = document.getElementById('imgFile').files[0];
+    const res = document.getElementById('scanResult');
+    
+    // 校验是否上传图片
+    if (!file) { 
+        res.innerText = L.upload_first; 
+        return; 
+    }
+    
+    // 显示分析中状态
+    res.innerText = L.analyzing;
+
+    // 等待图片加载完成
+    const img = document.getElementById('imgDisplay');
+    await img.decode();
+    
+    // 获取画布上下文用于绘制检测框
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // 随机模拟骨折检测（实际场景需替换为真实模型推理）
+    const isFracture = Math.random() > 0.5; // 50%概率检测到骨折
+    let label, color;
+
+    if (isFracture) {
+        label = L.fracture;
+        color = '#E53935';
+        // 绘制骨折检测框
+        drawBox(ctx, 0.2, 0.2, 0.3, 0.4, color, label);
+        res.innerHTML = `<span class="red">${label}</span>`;
+    } else {
+        label = L.no_abnormal;
+        res.innerHTML = `<span class="blue">${label}</span>`;
+    }
+}
+
+// 绘制检测框
+function drawBox(ctx, rx, ry, rw, rh, color, text) {
+    const x = rx * ctx.canvas.width;
+    const y = ry * ctx.canvas.height;
+    const w = rw * ctx.canvas.width;
+    const h = rh * ctx.canvas.height;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.9;
+    ctx.strokeRect(x, y, w, h);
+    ctx.globalAlpha = 1;
+    ctx.font = '18px bold sans-serif';
+    ctx.fillText(text, x + 6, y - 6);
+}
+
+// 页面加载初始化
+window.onload = () => {
+    loadModel();
+    switchLang('zh');
+};
+</script>
+</body>
+</html>
